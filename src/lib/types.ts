@@ -33,7 +33,16 @@ export interface DetectionMetrics {
   fps: number;
   faceDetected: boolean;
   status: DriverStatus;
+  /** average time (ms) the face model needed per frame, last 60 frames */
+  frameMs: number;
+  /** frames since Start that missed the real-time budget (FRAME_BUDGET_MS) */
+  lateFrames: number;
+  /** frames processed since Start */
+  totalFrames: number;
 }
+
+/** Real-time deadline for one frame: 33.3 ms = 30 frames per second */
+export const FRAME_BUDGET_MS = 1000 / 30;
 
 /** Default threshold values */
 export const DEFAULT_THRESHOLDS: ThresholdSettings = {

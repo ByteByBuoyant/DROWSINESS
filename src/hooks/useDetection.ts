@@ -9,7 +9,7 @@ import type {
   ThresholdSettings,
   DetectionMetrics,
 } from "@/lib/types";
-import { DEFAULT_THRESHOLDS } from "@/lib/types";
+import { DEFAULT_THRESHOLDS, FRAME_BUDGET_MS } from "@/lib/types";
 
 export interface UseDetectionReturn {
   metrics: DetectionMetrics;
@@ -37,6 +37,9 @@ export function useDetection(): UseDetectionReturn {
     fps: 0,
     faceDetected: false,
     status: "awake",
+    frameMs: 0,
+    lateFrames: 0,
+    totalFrames: 0,
   });
   const [events, setEvents] = useState<DetectionEvent[]>([]);
   const [isRunning, setIsRunning] = useState(false);
@@ -48,6 +51,10 @@ export function useDetection(): UseDetectionReturn {
   const lastStatusRef = useRef<DriverStatus>("awake");
   const fpsFramesRef = useRef<number[]>([]);
   const lastTimestampRef = useRef<number>(0);
+  // real-time deadline tracking: time the face model needs per frame
+  const frameTimesRef = useRef<number[]>([]);
+  const lateFramesRef = useRef(0);
+  const totalFramesRef = useRef(0);
 
   const clearEvents = useCallback(() => setEvents([]), []);
 
@@ -70,6 +77,9 @@ export function useDetection(): UseDetectionReturn {
       fps: 0,
       faceDetected: false,
       status: "awake",
+      frameMs: 0,
+      lateFrames: 0,
+      totalFrames: 0,
     });
   }, []);
 
@@ -82,6 +92,9 @@ export function useDetection(): UseDetectionReturn {
       if (thresholds) thresholdsRef.current = thresholds;
       setIsRunning(true);
       lastTimestampRef.current = 0;
+      frameTimesRef.current = [];
+      lateFramesRef.current = 0;
+      totalFramesRef.current = 0;
 
       const loop = () => {
         if (!video || video.readyState < 2) {
@@ -104,7 +117,25 @@ export function useDetection(): UseDetectionReturn {
         lastTimestampRef.current = timestamp;
 
         try {
+          // measure how long the model needs for this frame (deadline = FRAME_BUDGET_MS)
+          const t0 = performance.now();
           const result = landmarker.detectForVideo(video, timestamp);
+          const took = performance.now() - t0;
+          totalFramesRef.current++;
+          if (took > FRAME_BUDGET_MS) lateFramesRef.current++;
+          frameTimesRef.current.push(took);
+          if (frameTimesRef.current.length > 60) frameTimesRef.current.shift();
+          const frameMs =
+            Math.round(
+              (frameTimesRef.current.reduce((a, b) => a + b, 0) /
+                frameTimesRef.current.length) *
+                10
+            ) / 10;
+          const timing = {
+            frameMs,
+            lateFrames: lateFramesRef.current,
+            totalFrames: totalFramesRef.current,
+          };
 
           if (result.faceLandmarks && result.faceLandmarks.length > 0) {
             const landmarks = result.faceLandmarks[0];
@@ -166,6 +197,7 @@ export function useDetection(): UseDetectionReturn {
               fps,
               faceDetected: true,
               status,
+              ...timing,
             });
           } else {
             // No face detected
@@ -177,6 +209,7 @@ export function useDetection(): UseDetectionReturn {
               fps,
               faceDetected: false,
               status: "awake",
+              ...timing,
             }));
           }
         } catch {

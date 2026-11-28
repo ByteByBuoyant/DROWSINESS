@@ -6,17 +6,23 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:race": "node scripts/race-test.mjs",
+    "test:queue": "node scripts/queue-test.mjs"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^0.10.35",
-    "next": "16.2.4",
+    "firebase": "^11.4.0",
+    "mysql2": "^3.24.6",
+    "next": "^16.4.6",
+    "nodemailer": "^10.6.0",
     "react": "19.2.4",
     "react-dom": "19.2.4"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
+    "@types/nodemailer": "^8.0.2",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",

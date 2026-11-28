@@ -17,13 +17,26 @@ export function useAlarm() {
 
   const ensureContext = useCallback(() => {
     if (!ctxRef.current) {
-      ctxRef.current = new AudioContext();
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext })
+          .webkitAudioContext;
+      ctxRef.current = new AudioCtx();
     }
     if (ctxRef.current.state === "suspended") {
-      ctxRef.current.resume();
+      void ctxRef.current.resume();
     }
     return ctxRef.current;
   }, []);
+
+  /** Call inside a user click/tap handler so mobile browsers unlock audio */
+  const unlockAudio = useCallback(() => {
+    try {
+      ensureContext();
+    } catch {
+      /* ignore if Web Audio is unavailable */
+    }
+  }, [ensureContext]);
 
   const startAlarm = useCallback(() => {
     if (isPlaying || isMuted) return;
@@ -103,5 +116,5 @@ export function useAlarm() {
     };
   }, [stopAlarm]);
 
-  return { isMuted, isPlaying, toggleMute, updateStatus, stopAlarm };
+  return { isMuted, isPlaying, toggleMute, updateStatus, stopAlarm, unlockAudio };
 }

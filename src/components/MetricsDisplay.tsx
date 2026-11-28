@@ -2,6 +2,7 @@
 
 import React from "react";
 import type { DetectionMetrics } from "@/lib/types";
+import { FRAME_BUDGET_MS } from "@/lib/types";
 
 interface MetricsDisplayProps {
   metrics: DetectionMetrics;
@@ -38,6 +39,28 @@ export function MetricsDisplay({ metrics }: MetricsDisplayProps) {
           value={metrics.faceDetected ? "Yes" : "No"}
           subtitle="Detected"
           color={metrics.faceDetected ? "emerald" : "red"}
+        />
+        <MetricCard
+          label="Frame time"
+          value={`${metrics.frameMs.toFixed(1)} ms`}
+          subtitle={`Budget ${FRAME_BUDGET_MS.toFixed(1)} ms (30 FPS)`}
+          color={metrics.frameMs <= FRAME_BUDGET_MS ? "emerald" : metrics.frameMs <= 2 * FRAME_BUDGET_MS ? "amber" : "red"}
+        />
+        <MetricCard
+          label="Late frames"
+          value={
+            metrics.totalFrames > 0
+              ? `${((metrics.lateFrames / metrics.totalFrames) * 100).toFixed(1)}%`
+              : "0%"
+          }
+          subtitle={`${metrics.lateFrames} of ${metrics.totalFrames} missed the deadline`}
+          color={
+            metrics.totalFrames === 0 || metrics.lateFrames / metrics.totalFrames < 0.05
+              ? "emerald"
+              : metrics.lateFrames / metrics.totalFrames < 0.2
+              ? "amber"
+              : "red"
+          }
         />
       </div>
     </div>

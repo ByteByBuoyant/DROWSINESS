@@ -34,3 +34,11 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+
+## OS features (TCS 502)
+
+The app also shows three operating system ideas: a per-driver lock that fixes a race condition on Start Monitoring, a producer-consumer queue that stops events from being lost when MySQL is down, and a per-frame real-time deadline meter. See [OS_FEATURES.md](OS_FEATURES.md). Demos: `npm run test:race` and `npm run test:queue`.
+
+## Email alerts
+
+The owner of the vehicle gets an email when a driver has 2 drowsy or yawning events within 1 minute. Setup and details: [EMAIL_ALERTS.md](EMAIL_ALERTS.md).

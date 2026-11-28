@@ -1,16 +1,19 @@
 "use client";
 
 import React, { useState, useCallback, useEffect } from "react";
+import Link from "next/link";
 import { useWebcam } from "@/hooks/useWebcam";
 import { useFaceLandmarker } from "@/hooks/useFaceLandmarker";
 import { useDetection } from "@/hooks/useDetection";
 import { useAlarm } from "@/hooks/useAlarm";
+import { useSessionLogger } from "@/hooks/useSessionLogger";
 import { WebcamView } from "@/components/WebcamView";
 import { StatusIndicator } from "@/components/StatusIndicator";
 import { ControlPanel } from "@/components/ControlPanel";
 import { EventLog } from "@/components/EventLog";
 import { AlertOverlay } from "@/components/AlertOverlay";
 import { MetricsDisplay } from "@/components/MetricsDisplay";
+import { SessionPicker } from "@/components/SessionPicker";
 import { DEFAULT_THRESHOLDS } from "@/lib/types";
 import type { ThresholdSettings } from "@/lib/types";
 
@@ -18,9 +21,23 @@ export default function Home() {
   const { videoRef, isStreaming, error: camError, startCamera, stopCamera } = useWebcam();
   const { landmarkerRef, isLoading: modelLoading, isReady: modelReady, error: modelError, initialize } = useFaceLandmarker();
   const { metrics, events, isRunning, start, stop, clearEvents, updateThresholds } = useDetection();
-  const { isMuted, toggleMute, updateStatus, stopAlarm } = useAlarm();
+  const { isMuted, toggleMute, updateStatus, stopAlarm, unlockAudio } = useAlarm();
 
   const [thresholds, setThresholds] = useState<ThresholdSettings>(DEFAULT_THRESHOLDS);
+
+  // ── MySQL logging ──
+  const { dbStatus, alertNotice, clearAlertNotice, startSession, logEvent, endSession, queueStats } =
+    useSessionLogger();
+  const [driverId, setDriverId] = useState<number | null>(null);
+  const [vehicleId, setVehicleId] = useState<number | null>(null);
+  const [alertEmail, setAlertEmail] = useState<string | null>(null);
+
+  // Save every new drowsy / yawning event to the database
+  useEffect(() => {
+    events.forEach((ev) => {
+      logEvent(ev, isMuted);
+    });
+  }, [events, isMuted, logEvent]);
 
   // Sync alarm with detection status
   useEffect(() => {
@@ -36,15 +53,43 @@ export default function Home() {
     [updateThresholds]
   );
 
+  // Picking a driver loads the thresholds that driver used last time
+  const [thresholdNote, setThresholdNote] = useState<string | null>(null);
+  const handleDriverChange = useCallback(
+    async (id: number | null) => {
+      setDriverId(id);
+      setThresholdNote(null);
+      if (id === null) return;
+      try {
+        const res = await fetch(`/api/drivers/${id}/thresholds`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.thresholds) {
+          handleThresholdChange(data.thresholds as ThresholdSettings);
+          setThresholdNote("Loaded this driver's last thresholds.");
+        } else {
+          handleThresholdChange(DEFAULT_THRESHOLDS);
+          setThresholdNote("New driver, using default thresholds.");
+        }
+      } catch {
+        /* database offline: keep the current sliders */
+      }
+    },
+    [handleThresholdChange]
+  );
+
   // Toggle monitoring on/off
   const toggleMonitoring = useCallback(async () => {
     if (isRunning) {
       stop();
       stopCamera();
       stopAlarm();
+      endSession();
       return;
     }
 
+    // Unlock Web Audio on user tap (required on iOS Safari / mobile Chrome)
+    unlockAudio();
     // Start camera first
     await startCamera();
     // Initialize model if not ready
@@ -56,6 +101,7 @@ export default function Home() {
     requestAnimationFrame(() => {
       if (videoRef.current && landmarkerRef.current) {
         start(videoRef.current, landmarkerRef.current, thresholds);
+        if (driverId !== null) startSession(driverId, vehicleId, thresholds, alertEmail);
       }
     });
   }, [
@@ -63,12 +109,18 @@ export default function Home() {
     stop,
     stopCamera,
     stopAlarm,
+    unlockAudio,
     startCamera,
     landmarkerRef,
     initialize,
     videoRef,
     start,
     thresholds,
+    driverId,
+    vehicleId,
+    alertEmail,
+    startSession,
+    endSession,
   ]);
 
   const error = camError || modelError;
@@ -96,6 +148,13 @@ export default function Home() {
               </div>
             </div>
 
+            <div className="flex items-center gap-4">
+            <Link
+              href="/history"
+              className="text-xs font-medium text-white/50 hover:text-white/80"
+            >
+              History
+            </Link>
             {/* Status pill in header */}
             <div
               className={`flex items-center gap-2 rounded-full px-4 py-1.5 text-xs font-semibold uppercase tracking-wider ${
@@ -117,6 +176,7 @@ export default function Home() {
               />
               {metrics.status}
             </div>
+            </div>
           </div>
         </header>
 
@@ -127,6 +187,35 @@ export default function Home() {
             {error && (
               <div className="mb-6 rounded-xl border border-red-500/30 bg-red-500/10 px-5 py-3 text-sm text-red-300">
                 ⚠️ {error}
+              </div>
+            )}
+
+            {/* High-risk alert written by the database trigger */}
+            {alertNotice && (
+              <div
+                role="alert"
+                className="mb-6 flex items-center justify-between gap-4 rounded-xl border border-red-500/40 bg-red-500/15 px-5 py-3 text-sm text-red-200"
+              >
+                <span>
+                  High risk: {alertNotice.eventCount} drowsy or yawning events within{" "}
+                  {alertNotice.windowMinutes} minute. Please take a break.{" "}
+                  <span className="text-red-100/80">
+                    {alertNotice.emailStatus === "pending" &&
+                      `Sending an alert email to ${alertNotice.emailTo}...`}
+                    {alertNotice.emailStatus === "sent" &&
+                      `Alert email sent to ${alertNotice.emailTo}.`}
+                    {alertNotice.emailStatus === "skipped" &&
+                      "No email sent: this vehicle has no owner email."}
+                    {alertNotice.emailStatus === "failed" &&
+                      `Email failed: ${alertNotice.emailError ?? "unknown error"}`}
+                  </span>
+                </span>
+                <button
+                  onClick={clearAlertNotice}
+                  className="rounded-lg border border-red-400/40 px-3 py-1 text-xs hover:bg-red-500/20"
+                >
+                  Dismiss
+                </button>
               </div>
             )}
 
@@ -177,6 +266,20 @@ export default function Home() {
 
                 <MetricsDisplay metrics={metrics} />
 
+                <SessionPicker
+                  disabled={isRunning}
+                  driverId={driverId}
+                  vehicleId={vehicleId}
+                  alertEmail={alertEmail}
+                  dbStatus={dbStatus}
+                  waiting={queueStats.waiting}
+                  dropped={queueStats.dropped}
+                  note={thresholdNote}
+                  onDriverChange={handleDriverChange}
+                  onVehicleChange={setVehicleId}
+                  onAlertEmailChange={setAlertEmail}
+                />
+
                 <ControlPanel
                   isMonitoring={isRunning}
                   isModelLoading={modelLoading}
@@ -194,8 +297,9 @@ export default function Home() {
 
         {/* ── Footer ── */}
         <footer className="border-t border-white/5 px-6 py-4 text-center text-xs text-white/25">
-          Driver Alert AI — All processing runs locally in your browser. No data
-          is sent to any server.
+          Driver Alert AI — Video is processed locally in your browser and is
+          never uploaded. Only alert events (type, EAR, MAR, time) are saved to
+          MySQL when a driver is selected.
         </footer>
       </div>
     </>
